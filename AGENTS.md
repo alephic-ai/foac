@@ -18,4 +18,4 @@ cargo test --locked
   from them.
 
 Always: keep `assets/SKILL.md` in sync with any CLI surface change, and grep
-`assets/graphql/linear/schema.graphql` (51k lines) rather than reading it whole.
+`assets/graphql/linear/schema.graphql` (46k lines) rather than reading it whole.

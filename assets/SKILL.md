@@ -406,6 +406,10 @@ foac <provider> <resource> <verb> [flags]
   place it in one step. `issue create --parent PARENT --after ENG-3` creates
   it in place. To set a whole order, place each issue `--after` the
   previous one.
+- **Linear sub-documents**: `document create --parent DOC_UUID` creates a
+  page under another document, in that document's project or initiative;
+  `document update ID --parent DOC_UUID` moves one under another. Documents
+  show their `parentDocument`.
 - **Linear files**: `attachment create --issue ENG-123 --file PATH` uploads a
   local file and attaches it to the issue (`--title` defaults to the file
   name). `comment create --file PATH` (repeatable; `--body` becomes optional)
@@ -835,6 +839,7 @@ foac linear comment create --issue ENG-123 --body "Done, see PR #42"
 foac linear comment create --issue ENG-123 --body "Repro:" --file ./shot.png
 foac linear attachment create --issue ENG-123 --file ./trace.log
 foac linear file download "https://uploads.linear.app/..." --output ./shot.png
+foac linear document create --title "Rollout" --parent <DOC_UUID>   # sub-document
 # ENG-1 blocks ENG-2 (ENG-2 depends on ENG-1); `issue get` lists them under
 # relations (outgoing) and inverseRelations (incoming, e.g. blocked by)
 foac linear relation create --issue ENG-1 --type blocks --related ENG-2

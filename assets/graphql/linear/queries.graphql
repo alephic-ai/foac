@@ -103,6 +103,10 @@ fragment DocumentFields on Document {
     id
     name
   }
+  parentDocument {
+    id
+    title
+  }
   creator {
     id
     displayName
@@ -142,6 +146,7 @@ fragment LabelFields on IssueLabel {
   color
   description
   isGroup
+  groupType
   team {
     id
     key
@@ -155,6 +160,7 @@ fragment LabelFields on IssueLabel {
 fragment ProjectUpdateFields on ProjectUpdate {
   id
   body
+  shortSummary
   health
   url
   createdAt

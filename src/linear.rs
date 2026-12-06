@@ -13,8 +13,6 @@ type DateTimeOrDuration = String;
 type TimelessDateOrDuration = String;
 #[allow(clippy::upper_case_acronyms)]
 type JSONObject = serde_json::Value;
-#[allow(clippy::upper_case_acronyms)]
-type JSON = serde_json::Value;
 
 // The derive reads these files, but cargo does not track them; including
 // them makes an edited schema or query rebuild instead of reusing a stale
@@ -544,6 +542,9 @@ pub enum DocumentCmd {
         /// Initiative UUID
         #[arg(long)]
         initiative: Option<String>,
+        /// Parent document UUID: a sub-document, in its parent's project or initiative
+        #[arg(long)]
+        parent: Option<String>,
     },
     /// Update a document; only the flags you pass are changed
     #[command(after_long_help = outdoc::linear_mutation("documentUpdate", "document"))]
@@ -555,6 +556,9 @@ pub enum DocumentCmd {
         /// Markdown content, replaces the whole document
         #[arg(long)]
         content: Option<String>,
+        /// Parent document UUID: move it under that document as a sub-document
+        #[arg(long)]
+        parent: Option<String>,
     },
 }
 
@@ -1469,6 +1473,7 @@ pub fn run(
                 content,
                 project,
                 initiative,
+                parent,
             } => {
                 use document_create::*;
                 exec::<DocumentCreate>(
@@ -1479,12 +1484,18 @@ pub fn run(
                             content,
                             project_id: project,
                             initiative_id: initiative,
+                            parent_document_id: parent,
                             ..Default::default()
                         },
                     },
                 )
             }
-            DocumentCmd::Update { id, title, content } => {
+            DocumentCmd::Update {
+                id,
+                title,
+                content,
+                parent,
+            } => {
                 use document_update::*;
                 exec::<DocumentUpdate>(
                     instance,
@@ -1493,6 +1504,7 @@ pub fn run(
                         input: DocumentUpdateInput {
                             title,
                             content,
+                            parent_document_id: parent,
                             ..Default::default()
                         },
                     },
@@ -1698,7 +1710,6 @@ pub fn run(
                         input: ProjectUpdateUpdateInput {
                             body,
                             health: health.map(parse_enum).transpose()?,
-                            ..Default::default()
                         },
                     },
                 )
@@ -1717,7 +1728,6 @@ pub fn run(
                         input: InitiativeUpdateUpdateInput {
                             body,
                             health: health.map(parse_enum).transpose()?,
-                            ..Default::default()
                         },
                     },
                 )
@@ -2284,6 +2294,37 @@ mod tests {
         assert_eq!(
             v["variables"]["input"],
             serde_json::json!({"subIssueSortOrder": 5.0})
+        );
+    }
+
+    #[test]
+    fn document_parent_and_initiative_send_only_their_ids() {
+        let q = DocumentUpdate::build_query(document_update::Variables {
+            id: "doc-1".into(),
+            input: document_update::DocumentUpdateInput {
+                parent_document_id: Some("doc-0".into()),
+                ..Default::default()
+            },
+        });
+        let v = serde_json::to_value(&q).unwrap();
+        assert_eq!(
+            v["variables"]["input"],
+            serde_json::json!({"parentDocumentId": "doc-0"})
+        );
+
+        // initiativeId is foac's patch on the vendored schema (Linear no
+        // longer publishes it); a refresh that drops it fails to compile.
+        let q = DocumentCreate::build_query(document_create::Variables {
+            input: document_create::DocumentCreateInput {
+                title: "Plan".into(),
+                initiative_id: Some("init-1".into()),
+                ..Default::default()
+            },
+        });
+        let v = serde_json::to_value(&q).unwrap();
+        assert_eq!(
+            v["variables"]["input"],
+            serde_json::json!({"title": "Plan", "initiativeId": "init-1"})
         );
     }
 
