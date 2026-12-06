@@ -145,8 +145,7 @@ pub(crate) enum Credential {
     Sentry,
     /// The base URL of a self-hosted Sentry, stored with the instance's token.
     SentryUrl,
-    SlackBot,
-    SlackUser,
+    Slack,
     Vercel,
     // Atlassian credentials are vendor-level: Jira and Confluence share the
     // same host, email, and API token.
@@ -169,7 +168,7 @@ impl Credential {
             Self::Neon => "neon",
             Self::Notion => "notion",
             Self::Sentry | Self::SentryUrl => "sentry",
-            Self::SlackBot | Self::SlackUser => "slack",
+            Self::Slack => "slack",
             Self::Vercel => "vercel",
             Self::AtlassianHost | Self::AtlassianEmail | Self::AtlassianToken => "atlassian",
         }
@@ -187,11 +186,10 @@ impl Credential {
             | Self::Neon
             | Self::Notion
             | Self::Sentry
+            | Self::Slack
             | Self::Vercel => "token",
             Self::SentryUrl | Self::FirecrawlUrl | Self::AxiomUrl => "url",
             Self::AxiomOrg => "org_id",
-            Self::SlackBot => "bot_token",
-            Self::SlackUser => "user_token",
             Self::AtlassianHost => "host",
             Self::AtlassianEmail => "email",
             Self::AtlassianToken => "token",
@@ -912,29 +910,29 @@ mod tests {
             &[
                 (Credential::Linear, "linear-token"),
                 (Credential::Github, "github-token"),
-                (Credential::SlackBot, "xoxb-bot"),
-                (Credential::SlackUser, "xoxp-user"),
+                (Credential::Sentry, "sentry-token"),
+                (Credential::SentryUrl, "https://sentry.example.com"),
             ],
             DEFAULT_INSTANCE,
         )
         .unwrap();
-        set_credentials_at(&path, &[(Credential::SlackBot, "xoxb-workb")], "workb").unwrap();
-        assert!(delete_credentials_at(&path, &[Credential::SlackBot], DEFAULT_INSTANCE).unwrap());
+        set_credentials_at(&path, &[(Credential::Sentry, "sentry-workb")], "workb").unwrap();
+        assert!(delete_credentials_at(&path, &[Credential::SentryUrl], DEFAULT_INSTANCE).unwrap());
 
         let credentials = load_credentials_from(&path).unwrap();
         assert_eq!(
-            credentials.get(Credential::SlackUser, DEFAULT_INSTANCE),
-            Some("xoxp-user")
+            credentials.get(Credential::Sentry, DEFAULT_INSTANCE),
+            Some("sentry-token")
         );
         assert_eq!(
-            credentials.get(Credential::SlackBot, DEFAULT_INSTANCE),
+            credentials.get(Credential::SentryUrl, DEFAULT_INSTANCE),
             None
         );
         assert_eq!(
-            credentials.get(Credential::SlackBot, "workb"),
-            Some("xoxb-workb")
+            credentials.get(Credential::Sentry, "workb"),
+            Some("sentry-workb")
         );
-        assert_eq!(credentials.instances("slack"), vec!["default", "workb"]);
+        assert_eq!(credentials.instances("sentry"), vec!["default", "workb"]);
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             concat!(
@@ -949,12 +947,12 @@ mod tests {
                 "      \"token\": \"linear-token\"\n",
                 "    }\n",
                 "  },\n",
-                "  \"slack\": {\n",
+                "  \"sentry\": {\n",
                 "    \"default\": {\n",
-                "      \"user_token\": \"xoxp-user\"\n",
+                "      \"token\": \"sentry-token\"\n",
                 "    },\n",
                 "    \"workb\": {\n",
-                "      \"bot_token\": \"xoxb-workb\"\n",
+                "      \"token\": \"sentry-workb\"\n",
                 "    }\n",
                 "  }\n",
                 "}"
@@ -962,13 +960,10 @@ mod tests {
         );
 
         // Removing an instance's last field drops the whole record.
-        assert!(delete_credentials_at(&path, &[Credential::SlackUser], DEFAULT_INSTANCE).unwrap());
+        assert!(delete_credentials_at(&path, &[Credential::Sentry], DEFAULT_INSTANCE).unwrap());
         let credentials = load_credentials_from(&path).unwrap();
-        assert_eq!(
-            credentials.get(Credential::SlackUser, DEFAULT_INSTANCE),
-            None
-        );
-        assert_eq!(credentials.instances("slack"), vec!["workb"]);
+        assert_eq!(credentials.get(Credential::Sentry, DEFAULT_INSTANCE), None);
+        assert_eq!(credentials.instances("sentry"), vec!["workb"]);
     }
 
     #[test]
@@ -977,14 +972,14 @@ mod tests {
         let path = dir.path().join("credentials.json");
         std::fs::write(
             &path,
-            br#"{"github":"stray-token","slack":{"default":{"bot_token":"xoxb-bot"}}}"#,
+            br#"{"github":"stray-token","slack":{"default":{"token":"xoxp-user"}}}"#,
         )
         .unwrap();
         let credentials = load_credentials_from(&path).unwrap();
         assert_eq!(credentials.get(Credential::Github, DEFAULT_INSTANCE), None);
         assert_eq!(
-            credentials.get(Credential::SlackBot, DEFAULT_INSTANCE),
-            Some("xoxb-bot")
+            credentials.get(Credential::Slack, DEFAULT_INSTANCE),
+            Some("xoxp-user")
         );
     }
 
@@ -1396,8 +1391,8 @@ mod tests {
         settings.set_enabled("sentry", false);
         settings.set_enabled("slack@workb", false);
         let mut credentials = Credentials::default();
-        credentials.set(Credential::SlackBot, "workb", "xoxb-b".into());
-        credentials.set(Credential::SlackBot, DEFAULT_INSTANCE, "xoxb-a".into());
+        credentials.set(Credential::Slack, "workb", "xoxp-b".into());
+        credentials.set(Credential::Slack, DEFAULT_INSTANCE, "xoxp-a".into());
         assert_eq!(
             statuses_with(
                 &settings,

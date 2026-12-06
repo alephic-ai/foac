@@ -84,6 +84,7 @@ and an Axiom instance its organization ID too (`foac auth axiom login
 A provider command picks its instance in this order:
 
 1. the global `-i`/`--instance` flag
+
 2. the nearest `.foac.toml` `[defaults]` table, then the global
    `config.toml` one:
 
@@ -95,7 +96,7 @@ A provider command picks its instance in this order:
 3. the `default` instance
 
 **Environment tokens belong to the default instance only.** When a named
-instance is selected, `SLACK_BOT_TOKEN`, `GITHUB_TOKEN`, the `gh` CLI
+instance is selected, `SLACK_USER_TOKEN`, `GITHUB_TOKEN`, the `gh` CLI
 fallback, `SENTRY_URL`, `FIRECRAWL_API_URL`, `AXIOM_URL`, `AXIOM_ORG_ID`, and the rest never apply: a
 named instance reads exactly its stored credentials, so an ambient token from
 workspace A can never leak into commands aimed at workspace B. Auth commands
@@ -107,10 +108,9 @@ Instances can be enabled or disabled like providers, globally or per folder:
 name `slack@workb` into the usual toggle arrays, and a command that resolves
 to a disabled instance refuses to run. A bare provider toggle still governs
 the provider as a whole, all instances included.
-Slack login prompts for both bot and user tokens; for non-interactive use, pipe
-two lines in that order (either line may be blank). It also links to Slack's app
-management page and prints a ready-to-paste JSON app manifest with foac's
-recommended bot and user scopes. Tokens are never printed.
+Slack login takes a user token (`xoxp-`) and refuses bot tokens. It also links
+to Slack's app management page and prints a ready-to-paste JSON manifest for a
+user-only app with the scopes foac needs. Tokens are never printed.
 
 Jira and Confluence need three values: the Atlassian site host (like
 `acme.atlassian.net`), the account email, and an API token. Login prompts for
@@ -125,9 +125,8 @@ their stored counterpart independently.
 For the default instance, environment variables take precedence over stored
 credentials, and GitHub also falls back to `gh auth token` when neither
 `GITHUB_TOKEN` nor a stored foac credential is available. `logout` removes
-only foac's stored credentials for the selected instance (both bot and user
-credentials for Slack); it does not unset environment variables, log out the
-`gh` CLI, or revoke tokens at the provider.
+only foac's stored credentials for the selected instance; it does not unset
+environment variables, log out the `gh` CLI, or revoke tokens at the provider.
 
 Status commands validate credentials with the provider and print JSON. The
 all-provider command prints an object keyed by provider, plus one

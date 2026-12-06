@@ -277,17 +277,12 @@ foac <provider> <resource> <verb> [flags]
 - **Sentry auth precedence**: `SENTRY_AUTH_TOKEN`, then the credentials file.
 <!-- /foac-provider:sentry -->
 <!-- foac-provider:slack -->
-- **Slack auth capabilities**: ordinary commands prefer `SLACK_BOT_TOKEN`
-  (`xoxb-`), then the bot credential in the credentials file, then
-  `SLACK_USER_TOKEN` (`xoxp-`), then the stored user credential. `slack search`
-  uses user env then stored user and requires `search:read`. Bot-only setups
-  cannot search; user-only setups can use every command as the installing user;
-  when both exist, ordinary commands run as the bot and search runs as the user.
-  With neither, Slack is inactive. `foac auth slack login` prompts for bot then
-  user, validates both before storing either, and allows either to be blank.
-  Before prompting, it links to Slack's app management page and prints a JSON
-  app manifest with the recommended bot and user scopes. Redirected input is
-  two lines in the same order. Slack logout removes both.
+- **Slack auth**: foac uses a user token (`xoxp-`) and acts as that user: it
+  sees what they can see and posts in their name. It reads `SLACK_USER_TOKEN`,
+  then the credentials file; bot tokens (`xoxb-`) are refused. Every command,
+  search included, uses that one token. `foac auth slack login` links to
+  Slack's app management page and prints a JSON manifest for a user-only app
+  with the scopes foac needs, then prompts for the token.
 <!-- /foac-provider:slack -->
 <!-- foac-provider:vercel -->
 - **Vercel auth precedence**: `VERCEL_TOKEN`, then the credentials file.
@@ -627,8 +622,8 @@ foac <provider> <resource> <verb> [flags]
 - **Slack messages**: `message list/get/create` accept `--thread-ts`; list reads
   replies and create posts a reply. Message text uses mutually exclusive
   `--body` and `--body-file`. Update and delete work only on messages posted by
-  the selected identity (the bot when available, otherwise the user). Pass
-  reaction names with or without surrounding colons.
+  the authenticated user. Pass reaction names with or without surrounding
+  colons.
 <!-- /foac-provider:slack -->
 <!-- foac-provider:vercel -->
 - **Vercel scope**: omit `--team` for the token's personal account, or pass a
@@ -768,12 +763,11 @@ deletes, and webhooks are not covered.
 - Directory and discovery: `user list|get` and `search`.
 - Reactions: `reaction add|remove`.
 
-Use `foac slack <resource> --help` for flags and required arguments. Typical bot
-scopes are `channels:history`, `channels:read`, `chat:write`, `groups:history`,
-`groups:read`, `im:history`, `im:read`, `mpim:history`, `mpim:read`,
-`reactions:write`, `users:read`, and `users:read.email`; only grant scopes for
-the commands the app needs. User-only operation needs equivalent user scopes;
-search uses the user credential (environment or config), never the bot token.
+Use `foac slack <resource> --help` for flags and required arguments. The user
+token's scopes are `channels:history`, `channels:read`, `chat:write`,
+`groups:history`, `groups:read`, `im:history`, `im:read`, `mpim:history`,
+`mpim:read`, `reactions:write`, `search:read`, `users:read`, and
+`users:read.email`; only grant scopes for the commands you need.
 <!-- /foac-provider:slack -->
 
 <!-- foac-provider:vercel -->

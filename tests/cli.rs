@@ -214,7 +214,6 @@ fn sentry_auth_status_represents_malformed_credentials_as_an_error() {
 fn slack_instance_error(dir: &std::path::Path, args: &[&str]) -> String {
     let mut cmd = foac(args);
     cmd.env("XDG_CONFIG_HOME", config_home("slack-instance-empty"))
-        .env_remove("SLACK_BOT_TOKEN")
         .env_remove("SLACK_USER_TOKEN")
         .current_dir(dir);
     let out = cmd.output().unwrap();
@@ -242,7 +241,7 @@ fn instance_resolution_prefers_the_flag_over_folder_defaults() {
     let sub = root.join("no-defaults");
     std::fs::create_dir_all(&sub).unwrap();
     std::fs::write(sub.join(".foac.toml"), "").unwrap();
-    assert!(slack_instance_error(&sub, base).contains("SLACK_BOT_TOKEN"));
+    assert!(slack_instance_error(&sub, base).contains("SLACK_USER_TOKEN"));
 
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -264,7 +263,7 @@ fn disabled_instances_fail_closed_naming_the_local_file() {
 
     // The default instance is untouched by the instance toggle.
     let stderr = slack_instance_error(&root, &["slack", "conversation", "list"]);
-    assert!(stderr.contains("SLACK_BOT_TOKEN"));
+    assert!(stderr.contains("SLACK_USER_TOKEN"));
 
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -319,7 +318,7 @@ fn auth_logout_removes_only_the_named_instance() {
     std::fs::create_dir_all(credentials_path.parent().unwrap()).unwrap();
     std::fs::write(
         &credentials_path,
-        br#"{"slack":{"default":{"bot_token":"xoxb-a"},"workb":{"bot_token":"xoxb-b"}}}"#,
+        br#"{"slack":{"default":{"token":"xoxp-a"},"workb":{"token":"xoxp-b"}}}"#,
     )
     .unwrap();
 
@@ -346,7 +345,7 @@ fn auth_logout_removes_only_the_named_instance() {
             "{\n",
             "  \"slack\": {\n",
             "    \"default\": {\n",
-            "      \"bot_token\": \"xoxb-a\"\n",
+            "      \"token\": \"xoxp-a\"\n",
             "    }\n",
             "  }\n",
             "}"
@@ -485,6 +484,19 @@ fn confluence_commands_name_their_own_login_command() {
 }
 
 #[test]
+fn slack_refuses_a_bot_token() {
+    let out = foac(&["slack", "conversation", "list"])
+        .env("XDG_CONFIG_HOME", config_home("slack-bot-token"))
+        .env("SLACK_USER_TOKEN", "xoxb-bot")
+        .current_dir(std::env::temp_dir())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("bot tokens are not supported"), "{stderr}");
+}
+
+#[test]
 fn slack_login_suggests_an_app_manifest() {
     let out = foac(&["auth", "slack", "login"])
         .stdin(Stdio::null())
@@ -502,8 +514,11 @@ fn slack_login_suggests_an_app_manifest() {
         .unwrap()
         .0;
     let manifest: serde_json::Value = serde_json::from_str(manifest).unwrap();
+    // foac acts as the installing user: no bot user, no bot scopes.
+    assert!(manifest.get("features").is_none());
+    assert!(manifest["oauth_config"]["scopes"].get("bot").is_none());
     assert_eq!(
-        manifest["oauth_config"]["scopes"]["bot"],
+        manifest["oauth_config"]["scopes"]["user"],
         serde_json::json!([
             "channels:history",
             "channels:read",
@@ -515,12 +530,9 @@ fn slack_login_suggests_an_app_manifest() {
             "mpim:history",
             "mpim:read",
             "reactions:write",
+            "search:read",
             "users:read",
             "users:read.email"
         ])
-    );
-    assert_eq!(
-        manifest["oauth_config"]["scopes"]["user"],
-        serde_json::json!(["search:read"])
     );
 }

@@ -280,6 +280,7 @@ pub fn run(
     format: crate::output::Format,
     instance: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let api = Api::slack(crate::auth::slack_token(instance)?, format)?;
     match cmd.command {
         Resource::Search {
             query,
@@ -287,30 +288,17 @@ pub fn run(
             direction,
             highlight,
             page,
-        } => {
-            let api = Api::slack(crate::auth::slack_user_token(instance)?, format)?;
-            run_search(&api, query, sort, direction, highlight, page)
-        }
-        command => {
-            let api = Api::slack(crate::auth::slack_token(instance)?, format)?;
-            match command {
-                Resource::Conversation(cmd) => run_conversation(&api, cmd),
-                Resource::Message(cmd) => run_message(&api, cmd),
-                Resource::User(cmd) => run_user(&api, cmd),
-                Resource::Reaction(cmd) => run_reaction(&api, cmd),
-                Resource::Search { .. } => unreachable!(),
-            }
-        }
+        } => run_search(&api, query, sort, direction, highlight, page),
+        Resource::Conversation(cmd) => run_conversation(&api, cmd),
+        Resource::Message(cmd) => run_message(&api, cmd),
+        Resource::User(cmd) => run_user(&api, cmd),
+        Resource::Reaction(cmd) => run_reaction(&api, cmd),
     }
 }
 
 pub fn authenticated() -> bool {
     crate::auth::slack_token(crate::provider::DEFAULT_INSTANCE).is_ok()
         || crate::auth::vendor_has_stored_instances("slack")
-}
-
-pub(crate) fn is_bot_token(token: &str) -> bool {
-    token.starts_with("xoxb-") || token.starts_with("xoxe.xoxb-")
 }
 
 pub(crate) fn is_user_token(token: &str) -> bool {
@@ -792,9 +780,6 @@ mod tests {
         assert!(is_user_id("U012AB3CD"));
         assert!(is_email("person@example.com"));
         assert!(!is_email("@person"));
-        assert!(is_bot_token("xoxb-secret"));
-        assert!(is_bot_token("xoxe.xoxb-rotating-secret"));
-        assert!(!is_bot_token("xoxp-user-secret"));
         assert!(is_user_token("xoxp-user-secret"));
         assert!(is_user_token("xoxe.xoxp-rotating-secret"));
         assert!(!is_user_token("xoxb-secret"));
@@ -856,7 +841,7 @@ mod tests {
     fn validates_identity_with_slack_auth_test() {
         let (api, request_rx, server) = test_api(
             "200 OK",
-            r#"{"ok":true,"team":"Acme","team_id":"T1","user":"foac","user_id":"U1","bot_id":"B1"}"#,
+            r#"{"ok":true,"team":"Acme","team_id":"T1","user":"person","user_id":"U1"}"#,
         );
         let identity =
             auth_identity_at("status-token", api.base_url.join("auth.test").unwrap()).unwrap();
@@ -870,16 +855,6 @@ mod tests {
         let error = auth_identity_at("bad", api.base_url.join("auth.test").unwrap()).unwrap_err();
         server.join().unwrap();
         assert!(matches!(error, crate::auth::ValidationError::Rejected(_)));
-
-        let (api, _, server) = test_api(
-            "200 OK",
-            r#"{"ok":true,"team":"Acme","team_id":"T1","user":"person","user_id":"U1"}"#,
-        );
-        let identity =
-            auth_identity_at("xoxp-user", api.base_url.join("auth.test").unwrap()).unwrap();
-        server.join().unwrap();
-        assert_eq!(identity["user"], "person");
-        assert!(identity.get("bot_id").is_none());
     }
 
     #[test]
