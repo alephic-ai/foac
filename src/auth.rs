@@ -41,7 +41,7 @@ enum AuthCmd {
     /// Configure Sentry authentication
     Sentry(HostedCmd),
     /// Configure Slack authentication
-    Slack(SlackCmd),
+    Slack(ProviderCmd),
     /// Configure Vercel authentication
     Vercel(ProviderCmd),
 }
@@ -60,26 +60,6 @@ enum ProviderAction {
     /// Validate and save a token in foac's credentials file
     Login,
     /// Remove foac's token from the credentials file
-    Logout,
-}
-
-#[derive(Args)]
-#[command(arg_required_else_help = true)]
-struct SlackCmd {
-    #[command(subcommand)]
-    command: SlackAction,
-}
-
-#[derive(Subcommand)]
-enum SlackAction {
-    /// Check Slack authentication
-    Status,
-    /// Validate and save optional bot and user tokens
-    ///
-    /// Prompts for the bot token, then the user token. Redirected input uses
-    /// two lines in the same order; either token may be blank.
-    Login,
-    /// Remove foac's stored bot and user tokens
     Logout,
 }
 
@@ -207,15 +187,9 @@ const SLACK_APP_MANIFEST: &str = r#"{
     "name": "foac",
     "description": "Use the foac CLI with Slack."
   },
-  "features": {
-    "bot_user": {
-      "display_name": "foac",
-      "always_online": false
-    }
-  },
   "oauth_config": {
     "scopes": {
-      "bot": [
+      "user": [
         "channels:history",
         "channels:read",
         "chat:write",
@@ -226,11 +200,9 @@ const SLACK_APP_MANIFEST: &str = r#"{
         "mpim:history",
         "mpim:read",
         "reactions:write",
+        "search:read",
         "users:read",
         "users:read.email"
-      ],
-      "user": [
-        "search:read"
       ]
     }
   },
@@ -306,7 +278,7 @@ pub fn run(
             format,
             instance,
         ),
-        AuthCmd::Slack(cmd) => run_slack(cmd.command, &store, format, instance),
+        AuthCmd::Slack(cmd) => run_provider(Provider::Slack, cmd.command, &store, format, instance),
         AuthCmd::Sentry(cmd) => run_hosted(Provider::Sentry, cmd.command, &store, format, instance),
         AuthCmd::Vercel(cmd) => {
             run_provider(Provider::Vercel, cmd.command, &store, format, instance)
@@ -457,24 +429,25 @@ pub(crate) fn vercel_token(instance: &str) -> Result<String, Box<dyn std::error:
 }
 
 pub(crate) fn slack_token(instance: &str) -> Result<String, Box<dyn std::error::Error>> {
-    resolve_slack(
+    let token = resolve_stored(
+        Provider::Slack,
         environment_token(Provider::Slack),
-        environment_slack_user_token(),
         &crate::provider::CredentialStore,
         instance,
-    )
-    .map(|credential| credential.token)
-    .map_err(Into::into)
+    )?
+    .token;
+    require_slack_user_token(&token)?;
+    Ok(token)
 }
 
-pub(crate) fn slack_user_token(instance: &str) -> Result<String, Box<dyn std::error::Error>> {
-    resolve_slack_user(
-        environment_slack_user_token(),
-        &crate::provider::CredentialStore,
-        instance,
-    )
-    .map(|credential| credential.token)
-    .map_err(Into::into)
+/// foac acts as the person who installed the Slack app, so a bot token is
+/// refused wherever one could enter: environment, credentials file, login.
+fn require_slack_user_token(token: &str) -> Result<(), String> {
+    if crate::slack::is_user_token(token) {
+        Ok(())
+    } else {
+        Err("Slack needs a user token (xoxp-); bot tokens are not supported".into())
+    }
 }
 
 pub(crate) fn github_token(instance: &str) -> Result<String, Box<dyn std::error::Error>> {
@@ -611,8 +584,8 @@ impl Provider {
             Self::Slack => Info {
                 name: "slack",
                 display: "Slack",
-                env: "SLACK_BOT_TOKEN",
-                credential: Credential::SlackBot,
+                env: "SLACK_USER_TOKEN",
+                credential: Credential::Slack,
                 authenticated: crate::slack::authenticated,
             },
             Self::Vercel => Info {
@@ -739,22 +712,6 @@ fn run_provider(
     }
 }
 
-fn run_slack(
-    action: SlackAction,
-    store: &dyn SecretStore,
-    format: crate::output::Format,
-    instance: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
-    match action {
-        SlackAction::Status => {
-            print_status(Provider::Slack, store, format, instance);
-            Ok(())
-        }
-        SlackAction::Login => slack_login(store, format, instance),
-        SlackAction::Logout => logout(Provider::Slack, store, format, instance),
-    }
-}
-
 pub(crate) fn logout(
     provider: Provider,
     store: &dyn SecretStore,
@@ -762,10 +719,6 @@ pub(crate) fn logout(
     instance: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let credentials: Vec<crate::provider::Credential> = match provider {
-        Provider::Slack => vec![
-            crate::provider::Credential::SlackBot,
-            crate::provider::Credential::SlackUser,
-        ],
         // The credential is vendor-level, so either Atlassian provider's
         // logout de-authenticates both, mirroring login.
         Provider::Jira | Provider::Confluence => vec![
@@ -865,141 +818,6 @@ fn login(
         format,
     );
     Ok(())
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct SlackTokens {
-    bot: Option<String>,
-    user: Option<String>,
-}
-
-fn slack_login(
-    store: &dyn SecretStore,
-    format: crate::output::Format,
-    instance: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
-    print_login_help(Provider::Slack, None, instance)?;
-    let tokens = read_slack_tokens()?;
-    let (bot_account, user_account) =
-        validate_and_store_slack(&tokens, store, instance, validate_slack_login_token)?;
-    let mut stored = Vec::with_capacity(2);
-    if tokens.bot.is_some() {
-        stored.push("bot");
-    }
-    if tokens.user.is_some() {
-        stored.push("user");
-    }
-
-    if instance == DEFAULT_INSTANCE {
-        if tokens.bot.is_some() && environment_token(Provider::Slack).is_some() {
-            eprintln!(
-                "Warning: SLACK_BOT_TOKEN is set and takes precedence over the stored credential."
-            );
-        }
-        if tokens.user.is_some() && environment_slack_user_token().is_some() {
-            eprintln!(
-                "Warning: SLACK_USER_TOKEN is set and takes precedence over the stored credential."
-            );
-        }
-    }
-
-    let account = bot_account
-        .or(user_account)
-        .expect("at least one Slack token");
-    let key = status_key(Provider::Slack, instance);
-    let mut report = login_report(Provider::Slack, instance, account);
-    report[&key]["stored"] = json!(stored);
-    crate::output::print_text(
-        &status_summary(Provider::Slack, &report[&key]),
-        &report,
-        format,
-    );
-    Ok(())
-}
-
-fn validate_slack_login_token(token: &str, bot: bool) -> Result<Value, ValidationError> {
-    let valid_form = if bot {
-        crate::slack::is_bot_token(token)
-    } else {
-        crate::slack::is_user_token(token)
-    };
-    if !valid_form {
-        let expected = if bot { "xoxb- bot" } else { "xoxp- user" };
-        return Err(ValidationError::Rejected(format!(
-            "Slack {expected} token required"
-        )));
-    }
-    validate(Provider::Slack, token, None, None, DEFAULT_INSTANCE)
-}
-
-fn validate_and_store_slack<F>(
-    tokens: &SlackTokens,
-    store: &dyn SecretStore,
-    instance: &str,
-    mut validate: F,
-) -> Result<(Option<Value>, Option<Value>), Box<dyn std::error::Error>>
-where
-    F: FnMut(&str, bool) -> Result<Value, ValidationError>,
-{
-    let bot_account = tokens
-        .bot
-        .as_deref()
-        .map(|token| validate(token, true))
-        .transpose()?;
-    let user_account = tokens
-        .user
-        .as_deref()
-        .map(|token| validate(token, false))
-        .transpose()?;
-
-    let mut credentials = Vec::with_capacity(2);
-    if let Some(token) = tokens.bot.as_deref() {
-        credentials.push((crate::provider::Credential::SlackBot, token));
-    }
-    if let Some(token) = tokens.user.as_deref() {
-        credentials.push((crate::provider::Credential::SlackUser, token));
-    }
-    store
-        .set_many(&credentials, instance)
-        .map_err(|error| format!("could not store Slack credentials: {error}"))?;
-    Ok((bot_account, user_account))
-}
-
-fn read_slack_tokens() -> Result<SlackTokens, Box<dyn std::error::Error>> {
-    if std::io::stdin().is_terminal() {
-        return require_slack_token(SlackTokens {
-            bot: nonempty_token(rpassword::prompt_password("Bot token (optional): ")?),
-            user: nonempty_token(rpassword::prompt_password("User token (optional): ")?),
-        });
-    }
-    let mut input = String::new();
-    std::io::stdin().read_to_string(&mut input)?;
-    parse_slack_tokens(&input).map_err(Into::into)
-}
-
-fn parse_slack_tokens(input: &str) -> Result<SlackTokens, String> {
-    let mut lines = input.lines();
-    let tokens = SlackTokens {
-        bot: lines.next().map(str::to_owned).and_then(nonempty_token),
-        user: lines.next().map(str::to_owned).and_then(nonempty_token),
-    };
-    if lines.any(|line| !line.trim().is_empty()) {
-        return Err("Slack login input must contain two lines: bot token, then user token".into());
-    }
-    require_slack_token(tokens).map_err(|error| error.to_string())
-}
-
-fn require_slack_token(tokens: SlackTokens) -> Result<SlackTokens, Box<dyn std::error::Error>> {
-    if tokens.bot.is_none() && tokens.user.is_none() {
-        Err("at least one Slack token is required".into())
-    } else {
-        Ok(tokens)
-    }
-}
-
-fn nonempty_token(token: String) -> Option<String> {
-    let token = token.trim().to_owned();
-    (!token.is_empty()).then_some(token)
 }
 
 fn print_all_statuses(store: &dyn SecretStore, format: crate::output::Format) {
@@ -1303,6 +1121,7 @@ fn provider_status(provider: Provider, store: &dyn SecretStore, instance: &str) 
         | Provider::Neon
         | Provider::Notion
         | Provider::Sentry
+        | Provider::Slack
         | Provider::Vercel
         | Provider::Firecrawl
         | Provider::Fireflies => {
@@ -1312,12 +1131,6 @@ fn provider_status(provider: Provider, store: &dyn SecretStore, instance: &str) 
             environment_token(provider),
             store,
             github_cli_token,
-            instance,
-        ),
-        Provider::Slack => resolve_slack(
-            environment_token(Provider::Slack),
-            environment_slack_user_token(),
-            store,
             instance,
         ),
         Provider::Jira | Provider::Confluence => unreachable!("handled above"),
@@ -1492,113 +1305,6 @@ fn resolve_stored(
     }
 }
 
-fn resolve_slack(
-    bot_environment: Option<String>,
-    user_environment: Option<String>,
-    store: &dyn SecretStore,
-    instance: &str,
-) -> Result<ResolvedCredential, ResolveError> {
-    match resolve_slack_bot(bot_environment, store, instance) {
-        Ok(credential) => Ok(credential),
-        Err(ResolveError::Missing(_)) => match resolve_slack_user(user_environment, store, instance)
-        {
-            Ok(credential) => Ok(credential),
-            Err(ResolveError::Missing(_)) if instance == DEFAULT_INSTANCE => {
-                Err(ResolveError::Missing(
-                    "SLACK_BOT_TOKEN and SLACK_USER_TOKEN are not set and no Slack credential is stored"
-                        .into(),
-                ))
-            }
-            Err(ResolveError::Missing(_)) => Err(missing_for_instance(Provider::Slack, instance)),
-            Err(error) => Err(error),
-        },
-        Err(error) => Err(error),
-    }
-}
-
-fn resolve_slack_bot(
-    environment: Option<String>,
-    store: &dyn SecretStore,
-    instance: &str,
-) -> Result<ResolvedCredential, ResolveError> {
-    let credential = resolve_named_stored(
-        environment,
-        &[crate::provider::Credential::SlackBot],
-        "SLACK_BOT_TOKEN is not set and no Slack bot credential is stored",
-        "Slack bot",
-        store,
-        instance,
-    )?;
-    if !crate::slack::is_bot_token(&credential.token) {
-        return Err(ResolveError::Failed(
-            "SLACK_BOT_TOKEN and stored Slack credentials must be xoxb- bot tokens".into(),
-        ));
-    }
-    Ok(credential)
-}
-
-fn resolve_slack_user(
-    environment: Option<String>,
-    store: &dyn SecretStore,
-    instance: &str,
-) -> Result<ResolvedCredential, ResolveError> {
-    let credential = resolve_named_stored(
-        environment,
-        &[crate::provider::Credential::SlackUser],
-        "SLACK_USER_TOKEN is not set and no Slack user credential is stored; Slack search requires a user token with search:read",
-        "Slack user",
-        store,
-        instance,
-    )?;
-    if !crate::slack::is_user_token(&credential.token) {
-        return Err(ResolveError::Failed(
-            "SLACK_USER_TOKEN and stored Slack user credentials must be xoxp- user tokens".into(),
-        ));
-    }
-    Ok(credential)
-}
-
-fn resolve_named_stored(
-    environment: Option<String>,
-    stored_credentials: &[crate::provider::Credential],
-    missing: &str,
-    display_name: &str,
-    store: &dyn SecretStore,
-    instance: &str,
-) -> Result<ResolvedCredential, ResolveError> {
-    if instance == DEFAULT_INSTANCE
-        && let Some(token) = environment
-    {
-        return Ok(ResolvedCredential {
-            token,
-            source: CredentialSource::Environment,
-        });
-    }
-    for credential in stored_credentials {
-        match store.get(*credential, instance) {
-            Ok(Some(token)) => {
-                return Ok(ResolvedCredential {
-                    token,
-                    source: CredentialSource::ConfigFile,
-                });
-            }
-            Ok(None) => {}
-            Err(error) => {
-                return Err(ResolveError::Failed(format!(
-                    "could not read {display_name} credential from the credentials file: {error}"
-                )));
-            }
-        }
-    }
-    if instance == DEFAULT_INSTANCE {
-        Err(ResolveError::Missing(missing.into()))
-    } else {
-        Err(ResolveError::Missing(format!(
-            "no {display_name} credential is stored for instance \"{instance}\""
-        )))
-    }
-}
-
 fn resolve_github<F>(
     environment: Option<String>,
     store: &dyn SecretStore,
@@ -1678,7 +1384,10 @@ fn validate(
         Provider::Jira | Provider::Confluence => {
             unreachable!("Atlassian providers validate with host and email, not one token")
         }
-        Provider::Slack => crate::slack::auth_identity(token).map(slack_account),
+        Provider::Slack => {
+            require_slack_user_token(token).map_err(ValidationError::Rejected)?;
+            crate::slack::auth_identity(token).map(slack_account)
+        }
         Provider::Sentry => {
             crate::sentry::auth_identity(token, url_override, instance).map(sentry_account)
         }
@@ -1806,12 +1515,6 @@ fn slack_account(identity: Value) -> Value {
         "team": identity["team"],
         "user_id": identity["user_id"],
         "user": identity["user"],
-        "bot_id": identity["bot_id"],
-        "token_type": if identity["bot_id"].as_str().is_some_and(|id| !id.is_empty()) {
-            "bot"
-        } else {
-            "user"
-        },
     })
 }
 
@@ -1823,10 +1526,6 @@ pub(crate) fn environment(variable: &str) -> Option<String> {
 
 fn environment_token(provider: Provider) -> Option<String> {
     environment(provider.environment_variable())
-}
-
-fn environment_slack_user_token() -> Option<String> {
-    environment("SLACK_USER_TOKEN")
 }
 
 fn github_cli_token() -> Result<Option<String>, String> {
@@ -1918,7 +1617,7 @@ pub(crate) fn print_login_help(
             "Create an Atlassian API token at https://id.atlassian.com/manage-profile/security/api-tokens (the token covers Jira and Confluence), and have your site host (like acme.atlassian.net) and account email ready."
         ),
         Provider::Slack => eprintln!(
-            "Go to https://api.slack.com/apps and choose Create New App > From a manifest.\nSuggested manifest:\n{SLACK_APP_MANIFEST}\nInstall the app to your workspace from OAuth & Permissions, then enter its Bot User OAuth Token (xoxb-) and User OAuth Token (xoxp-). Leave either prompt blank if that token type is not needed."
+            "Go to https://api.slack.com/apps and choose Create New App > From a manifest.\nSuggested manifest:\n{SLACK_APP_MANIFEST}\nInstall the app to your workspace from OAuth & Permissions, then enter its User OAuth Token (xoxp-). foac acts as you: it sees what you can see and posts in your name."
         ),
         Provider::Sentry => {
             let url = match url_override {
@@ -1951,9 +1650,6 @@ pub(crate) mod tests {
 
     const LINEAR_CREDENTIAL: crate::provider::Credential = crate::provider::Credential::Linear;
     const GITHUB_CREDENTIAL: crate::provider::Credential = crate::provider::Credential::Github;
-    const SLACK_BOT_CREDENTIAL: crate::provider::Credential = crate::provider::Credential::SlackBot;
-    const SLACK_USER_CREDENTIAL: crate::provider::Credential =
-        crate::provider::Credential::SlackUser;
 
     #[derive(Default)]
     pub(crate) struct MemoryStore {
@@ -2073,17 +1769,6 @@ pub(crate) mod tests {
         let error =
             resolve_github(None, &store, || Ok(Some("gh-token".into())), "workb").unwrap_err();
         assert!(error.to_string().contains("instance \"workb\""));
-
-        // Slack env tokens are ignored the same way.
-        let error = resolve_slack(
-            Some("xoxb-env".into()),
-            Some("xoxp-env".into()),
-            &store,
-            "workb",
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains("instance \"workb\""));
-        assert!(error.to_string().contains("--instance workb"));
     }
 
     #[test]
@@ -2137,290 +1822,19 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn slack_credentials_follow_the_capability_matrix() {
-        let store = MemoryStore::default();
-
-        let missing = resolve_slack(None, None, &store, DEFAULT_INSTANCE).unwrap_err();
-        assert!(matches!(missing, ResolveError::Missing(_)));
-        assert!(missing.to_string().contains("SLACK_BOT_TOKEN"));
-        assert!(missing.to_string().contains("SLACK_USER_TOKEN"));
-
-        let bot = resolve_slack(
-            Some("xoxb-environment".into()),
-            None,
-            &store,
-            DEFAULT_INSTANCE,
-        )
-        .unwrap();
-        assert_eq!(bot.token, "xoxb-environment");
-        assert_eq!(bot.source, CredentialSource::Environment);
-
-        let user = resolve_slack(None, Some("xoxp-user".into()), &store, DEFAULT_INSTANCE).unwrap();
-        assert_eq!(user.token, "xoxp-user");
-        assert_eq!(user.source, CredentialSource::Environment);
-
-        let bot = resolve_slack(
-            Some("xoxb-environment".into()),
-            Some("xoxp-user".into()),
-            &store,
-            DEFAULT_INSTANCE,
-        )
-        .unwrap();
-        assert_eq!(bot.token, "xoxb-environment");
-
-        let stored_user = MemoryStore::default();
-        stored_user
-            .set_many(
-                &[(SLACK_USER_CREDENTIAL, "xoxp-stored-user")],
-                DEFAULT_INSTANCE,
-            )
-            .unwrap();
-        let user = resolve_slack(None, None, &stored_user, DEFAULT_INSTANCE).unwrap();
-        assert_eq!(user.token, "xoxp-stored-user");
-        assert_eq!(user.source, CredentialSource::ConfigFile);
-        assert_eq!(
-            resolve_slack_user(None, &stored_user, DEFAULT_INSTANCE)
-                .unwrap()
-                .token,
-            "xoxp-stored-user"
+    fn slack_accepts_only_user_tokens() {
+        assert!(require_slack_user_token("xoxp-user").is_ok());
+        assert!(require_slack_user_token("xoxe.xoxp-rotating").is_ok());
+        assert!(
+            require_slack_user_token("xoxb-bot")
+                .unwrap_err()
+                .contains("bot tokens are not supported")
         );
-    }
-
-    #[test]
-    fn slack_stored_bot_precedes_user_and_invalid_tokens_fail() {
-        let store = MemoryStore::default();
-        store
-            .set_many(&[(SLACK_BOT_CREDENTIAL, "xoxb-stored")], DEFAULT_INSTANCE)
-            .unwrap();
-        let resolved =
-            resolve_slack(None, Some("xoxp-user".into()), &store, DEFAULT_INSTANCE).unwrap();
-        assert_eq!(resolved.token, "xoxb-stored");
-        assert_eq!(resolved.source, CredentialSource::ConfigFile);
-
-        let error = resolve_slack(
-            Some("not-a-bot-token".into()),
-            Some("xoxp-user".into()),
-            &store,
-            DEFAULT_INSTANCE,
-        )
-        .unwrap_err();
-        assert!(matches!(error, ResolveError::Failed(_)));
-        assert!(error.to_string().contains("xoxb-"));
-
-        let error = resolve_slack_user(Some("not-a-user-token".into()), &store, DEFAULT_INSTANCE)
-            .unwrap_err();
-        assert!(matches!(error, ResolveError::Failed(_)));
-        assert!(error.to_string().contains("xoxp-"));
-    }
-
-    #[test]
-    fn slack_stored_tokens_have_independent_environment_precedence() {
-        let store = MemoryStore::default();
-        store
-            .set_many(
-                &[
-                    (SLACK_BOT_CREDENTIAL, "xoxb-stored"),
-                    (SLACK_USER_CREDENTIAL, "xoxp-stored"),
-                ],
-                DEFAULT_INSTANCE,
-            )
-            .unwrap();
-
-        assert_eq!(
-            resolve_slack(None, None, &store, DEFAULT_INSTANCE)
-                .unwrap()
-                .token,
-            "xoxb-stored"
-        );
-        assert_eq!(
-            resolve_slack_user(None, &store, DEFAULT_INSTANCE)
-                .unwrap()
-                .token,
-            "xoxp-stored"
-        );
-        assert_eq!(
-            resolve_slack(Some("xoxb-env".into()), None, &store, DEFAULT_INSTANCE)
-                .unwrap()
-                .token,
-            "xoxb-env"
-        );
-        assert_eq!(
-            resolve_slack_user(Some("xoxp-env".into()), &store, DEFAULT_INSTANCE)
-                .unwrap()
-                .token,
-            "xoxp-env"
-        );
-    }
-
-    #[test]
-    fn parses_slack_login_tokens_in_bot_then_user_order() {
-        assert_eq!(
-            parse_slack_tokens("xoxb-bot\nxoxp-user\n").unwrap(),
-            SlackTokens {
-                bot: Some("xoxb-bot".into()),
-                user: Some("xoxp-user".into()),
-            }
-        );
-        assert_eq!(
-            parse_slack_tokens("\nxoxp-user\n").unwrap(),
-            SlackTokens {
-                bot: None,
-                user: Some("xoxp-user".into()),
-            }
-        );
-        assert!(parse_slack_tokens("\n\n").is_err());
-        assert!(parse_slack_tokens("bot\nuser\nextra").is_err());
-    }
-
-    #[test]
-    fn slack_login_validates_both_tokens_before_storing_either() {
-        let store = MemoryStore::default();
-        store
-            .set_many(
-                &[
-                    (SLACK_BOT_CREDENTIAL, "xoxb-existing"),
-                    (SLACK_USER_CREDENTIAL, "xoxp-existing"),
-                ],
-                DEFAULT_INSTANCE,
-            )
-            .unwrap();
-        let tokens = SlackTokens {
-            bot: Some("xoxb-new".into()),
-            user: Some("xoxp-bad".into()),
-        };
-        let result = validate_and_store_slack(&tokens, &store, DEFAULT_INSTANCE, |token, _| {
-            if token == "xoxp-bad" {
-                Err(ValidationError::Rejected("rejected".into()))
-            } else {
-                Ok(json!({"user": "foac"}))
-            }
-        });
-        assert!(result.is_err());
-        assert_eq!(
-            store
-                .get(SLACK_BOT_CREDENTIAL, DEFAULT_INSTANCE)
-                .unwrap()
-                .as_deref(),
-            Some("xoxb-existing")
-        );
-        assert_eq!(
-            store
-                .get(SLACK_USER_CREDENTIAL, DEFAULT_INSTANCE)
-                .unwrap()
-                .as_deref(),
-            Some("xoxp-existing")
-        );
-
-        let result = validate_and_store_slack(&tokens, &store, DEFAULT_INSTANCE, |token, bot| {
-            Ok(json!({
-                "user": token,
-                "token_type": if bot { "bot" } else { "user" },
-            }))
-        })
-        .unwrap();
-        assert_eq!(result.0.unwrap()["token_type"], "bot");
-        assert_eq!(result.1.unwrap()["token_type"], "user");
-        assert_eq!(
-            store
-                .get(SLACK_BOT_CREDENTIAL, DEFAULT_INSTANCE)
-                .unwrap()
-                .as_deref(),
-            Some("xoxb-new")
-        );
-        assert_eq!(
-            store
-                .get(SLACK_USER_CREDENTIAL, DEFAULT_INSTANCE)
-                .unwrap()
-                .as_deref(),
-            Some("xoxp-bad")
-        );
-    }
-
-    #[test]
-    fn slack_login_partial_updates_preserve_the_other_token() {
-        let store = MemoryStore::default();
-        store
-            .set_many(
-                &[
-                    (SLACK_BOT_CREDENTIAL, "xoxb-existing"),
-                    (SLACK_USER_CREDENTIAL, "xoxp-existing"),
-                ],
-                DEFAULT_INSTANCE,
-            )
-            .unwrap();
-        let validate = |token: &str, _| Ok(json!({"user": token}));
-
-        validate_and_store_slack(
-            &SlackTokens {
-                bot: Some("xoxb-new".into()),
-                user: None,
-            },
-            &store,
-            DEFAULT_INSTANCE,
-            validate,
-        )
-        .unwrap();
-        assert_eq!(
-            store
-                .get(SLACK_BOT_CREDENTIAL, DEFAULT_INSTANCE)
-                .unwrap()
-                .as_deref(),
-            Some("xoxb-new")
-        );
-        assert_eq!(
-            store
-                .get(SLACK_USER_CREDENTIAL, DEFAULT_INSTANCE)
-                .unwrap()
-                .as_deref(),
-            Some("xoxp-existing")
-        );
-
-        validate_and_store_slack(
-            &SlackTokens {
-                bot: None,
-                user: Some("xoxp-new".into()),
-            },
-            &store,
-            DEFAULT_INSTANCE,
-            validate,
-        )
-        .unwrap();
-        assert_eq!(
-            store
-                .get(SLACK_BOT_CREDENTIAL, DEFAULT_INSTANCE)
-                .unwrap()
-                .as_deref(),
-            Some("xoxb-new")
-        );
-        assert_eq!(
-            store
-                .get(SLACK_USER_CREDENTIAL, DEFAULT_INSTANCE)
-                .unwrap()
-                .as_deref(),
-            Some("xoxp-new")
-        );
-    }
-
-    #[test]
-    fn slack_logout_removes_both_tokens() {
-        let store = MemoryStore::default();
-        store
-            .set_many(
-                &[
-                    (SLACK_BOT_CREDENTIAL, "xoxb-bot"),
-                    (SLACK_USER_CREDENTIAL, "xoxp-user"),
-                ],
-                DEFAULT_INSTANCE,
-            )
-            .unwrap();
-        logout(
-            Provider::Slack,
-            &store,
-            crate::output::Format::Json,
-            DEFAULT_INSTANCE,
-        )
-        .unwrap();
-        assert!(store.credentials.borrow().is_empty());
+        // Login and status refuse a bot token before any request to Slack.
+        assert!(matches!(
+            validate(Provider::Slack, "xoxb-bot", None, None, DEFAULT_INSTANCE),
+            Err(ValidationError::Rejected(message)) if message.contains("xoxp-")
+        ));
     }
 
     #[test]
@@ -2482,8 +1896,7 @@ pub(crate) mod tests {
             "team_id": "T1",
             "team": "Acme",
             "user_id": "U1",
-            "user": "foac",
-            "bot_id": "B1",
+            "user": "person",
             "url": "https://acme.slack.com/",
         }));
         assert_eq!(
@@ -2492,21 +1905,9 @@ pub(crate) mod tests {
                 "team_id": "T1",
                 "team": "Acme",
                 "user_id": "U1",
-                "user": "foac",
-                "bot_id": "B1",
-                "token_type": "bot",
+                "user": "person",
             })
         );
-
-        let slack_user = slack_account(json!({
-            "ok": true,
-            "team_id": "T1",
-            "team": "Acme",
-            "user_id": "U2",
-            "user": "person",
-        }));
-        assert_eq!(slack_user["token_type"], "user");
-        assert!(slack_user["bot_id"].is_null());
 
         let vercel = vercel_account(json!({
             "id": "user_123",
@@ -2612,10 +2013,9 @@ pub(crate) mod tests {
             "team_id": "T1",
             "team": "Acme",
             "user_id": "U1",
-            "user": "foac",
-            "bot_id": "B1",
+            "user": "person",
         }));
-        assert_eq!(account_identity(Provider::Slack, &slack), "foac  Acme");
+        assert_eq!(account_identity(Provider::Slack, &slack), "person  Acme");
 
         let vercel = vercel_account(json!({
             "id": "user_123",

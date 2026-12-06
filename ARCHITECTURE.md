@@ -133,12 +133,8 @@ not duplication.
   secret bytes are written on Unix. The `atlassian` entry is vendor-level,
   shared by Jira and Confluence; a Sentry instance stores its base URL with
   its token. Tokens are never printed. Login validates before storing.
-  Slack stores bot and user credentials independently. Ordinary commands resolve
-  bot env > stored bot > user env > stored user; search resolves user env >
-  stored user because Slack does not allow bot tokens to call `search.messages`.
-  Slack login asks for both and validates the pair before one atomic credential
-  write. This makes bot-only, user-only, both-token, and unauthenticated
-  installations explicit capability modes.
+  Slack takes only user tokens (`xoxp-`), so foac acts as the person who
+  installed the app; bot tokens are refused at login and at resolution.
 - Settings and credentials fail closed independently. Provider toggles and
   the `[defaults]` instance table live in comment-preserving `config.toml`;
   credentials for every provider live in pretty-printed `credentials.json`.

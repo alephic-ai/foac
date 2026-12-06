@@ -1,38 +1,25 @@
 # Slack
 
-`foac slack` talks to Slack's Web API and supports bot tokens, user tokens, or
-both. Ordinary commands prefer `SLACK_BOT_TOKEN`, then a bot credential saved
-by `foac auth slack login`, then `SLACK_USER_TOKEN`, then the stored user
-credential. Message search prefers `SLACK_USER_TOKEN`, then the stored user
-credential, because Slack's `search.messages` method does not accept bot tokens.
-Conversation arguments accept IDs or names such as `#eng`; `user get` accepts
-an ID, `@name`, display name, or email.
+`foac slack` talks to Slack's Web API with a user token (`xoxp-`): foac acts as
+you, sees the channels and DMs you can see, and posts in your name. It reads
+`SLACK_USER_TOKEN`, then the token saved by `foac auth slack login`. Bot tokens
+(`xoxb-`) are refused. Conversation arguments accept IDs or names such as
+`#eng`; `user get` accepts an ID, `@name`, display name, or email.
+
+Slack only issues a user token through an app, so log in with one you create:
+`foac auth slack login` links to Slack's app management page and prints a
+ready-to-paste JSON manifest for a user-only app (no bot user) with the scopes
+foac's commands need. Install the app (workspaces that require app approval
+show **Request to Install** instead), then paste its User OAuth Token.
 
 Several workspaces can be logged in at once as named instances:
 `foac auth slack login --instance workb`, then `foac slack ... -i workb` (or
 a `.foac.toml` `[defaults]` entry). A named instance uses only its stored
-tokens — the environment variables above apply to the default instance only.
-See [auth.md](auth.md).
-
-| Available credentials | Ordinary commands | Search |
-| --- | --- | --- |
-| Bot only | Run as the app's bot | Unavailable |
-| User only | Run as the installing user | Run as the installing user |
-| Bot and user | Run as the app's bot | Run as the installing user |
-| Neither | Slack is hidden from authenticated discovery | Unavailable |
-
-`foac auth slack login` securely prompts for both token types, validates every
-supplied token before changing the config, and stores them independently; leave
-either prompt blank if it is not needed. With redirected stdin, supply the bot
-token on the first line and user token on the second. `foac auth slack status`
-accepts either token and reports the selected account's `token_type`. In a
-user-only setup, actions are limited by that member's visibility and granted
-user scopes, and writes are attributed to that member.
+token — `SLACK_USER_TOKEN` applies to the default instance only. See
+[auth.md](auth.md).
 
 ```sh
-export SLACK_BOT_TOKEN=xoxb-...
 export SLACK_USER_TOKEN=xoxp-...
-printf '%s\n%s\n' "$SLACK_BOT_TOKEN" "$SLACK_USER_TOKEN" | foac auth slack login
 foac slack conversation list
 foac slack message create '#eng' --body "PR is up"
 foac slack message list '#eng' --thread-ts 1724432400.123456

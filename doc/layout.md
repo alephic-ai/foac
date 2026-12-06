@@ -168,9 +168,8 @@ meant to grow. Read it first; this file keeps the mechanics it doesn't cover.
   `start`/`limit`.
 - Slack uses its Web API's HTTP-200 `ok` envelope and cursor pagination.
   Ordinary commands resolve conversation and user names by paging through the
-  relevant list method. Message search prefers `SLACK_USER_TOKEN`, then the
-  stored user credential, because Slack does not permit bot tokens for
-  `search.messages`.
+  relevant list method. Every command, search included, uses one user token
+  (`xoxp-`); bot tokens are refused.
 - `provider.rs` keeps editable settings in comment-preserving `config.toml`
   and credentials in pretty-printed `credentials.json` (nested provider →
   instance → fields; the unnamed login is the `default` instance), both under
