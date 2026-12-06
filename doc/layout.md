@@ -120,11 +120,16 @@ meant to grow. Read it first; this file keeps the mechanics it doesn't cover.
   (`audio_url`, `video_url`, `analytics`) are never selected: one gated field
   fails the whole query on a Free plan.
 - Notion uses bearer-authenticated REST against `https://api.notion.com/v1`
-  with `Notion-Version: 2026-03-11` sent as an `Api::headers` entry. That
+  with `Notion-Version: 2026-12-01` sent as an `Api::headers` entry. That
   version splits databases into data sources (rows are queried through
-  `/v1/data_sources/{id}/query`; search filters on `page` or `data_source`)
-  and only accepts `in_trash`. Page bodies use Notion's own Markdown
-  endpoints (`markdown` on create, `GET`/`PATCH /v1/pages/{id}/markdown`),
+  `/v1/data_sources/{id}/query`; search filters on `page` or `data_source`),
+  only accepts `in_trash`, and only takes Notion-flavored (`v2`) Markdown,
+  so foac never sends `markdown_version`. Search and data source query
+  return page rows with only their title property unless the request names
+  more in `filter_properties`, which goes in the query string (repeated,
+  one key per name) even on those POSTs: `--property`. Page bodies use
+  Notion's own Markdown endpoints (`markdown` on create,
+  `GET`/`PATCH /v1/pages/{id}/markdown`),
   so foac has no block converter; `page update` with both properties and a
   body sends two requests and prints the Markdown response. Lists are
   `{results, has_more, next_cursor}`, paged with `page_size`/`start_cursor`
