@@ -25,6 +25,13 @@ type AddToLiveMeeting {
   success: Boolean!
 }
 
+input AddTranscriptImportPartInput {
+  meeting_id: String!
+  part_number: Int!
+  text: String
+  complete: Boolean
+}
+
 type AIFilters {
   text_cleanup: String
   task: String
@@ -186,11 +193,41 @@ enum AuditEventAction {
   MEETING_TITLE_UPDATED
   MEETING_MOVED_TO_CHANNEL
   SOUNDBITE_CREATED
+  ASKFRED_THREAD_CREATED
+  ASKFRED_THREAD_CONTINUED
+  ASKFRED_THREAD_DELETED
+  ASKFRED_THREADS_LISTED
+  ASKFRED_THREAD_VIEWED
+  MEETING_STATE_UPDATED
+  LIVE_ACTION_ITEM_CREATED
+  LIVE_ACTION_ITEMS_VIEWED
+  LIVE_SOUNDBITE_CREATED
+  MEETING_UPLOAD_CREATED
+  MEETING_UPLOAD_CONFIRMED
+  LIVE_MEETING_BOT_REQUESTED
+  MEETING_AUDIO_UPLOADED
+  TRANSCRIPTS_LISTED
+  ACTIVE_MEETINGS_LISTED
+  MEETING_AUDIO_ACCESSED
+  MEETING_VIDEO_ACCESSED
+  RULE_EXECUTIONS_VIEWED
+  APP_OUTPUTS_VIEWED
+  CONTACTS_LISTED
+  ANALYTICS_VIEWED
+  CHANNELS_LISTED
+  CHANNEL_VIEWED
+  SOUNDBITES_LISTED
+  SOUNDBITE_VIEWED
   TEAMMATE_ADDED
   TEAMMATE_REMOVED
   USER_ROLE_CHANGED
   USER_GROUP_MEMBER_ADDED
   USER_GROUP_MEMBER_REMOVED
+  USERS_LISTED
+  USER_VIEWED
+  USER_GROUPS_LISTED
+  SCHEDULER_BOOKING_CREATED
+  SCHEDULER_BOOKING_CANCELLED
   SETTINGS_UPDATED
   LOGIN
   LOGOUT
@@ -209,6 +246,7 @@ enum AuditEventCategory {
   TEAM_OPERATIONS
   USER_OPERATIONS
   AUTHENTICATION
+  SCHEDULER_OPERATIONS
 }
 
 input AuditEventFiltersInput {
@@ -320,6 +358,11 @@ type ConfirmUploadResponse {
   success: Boolean!
   meeting_id: String!
   message: String!
+
+  """
+  Link to the meeting in Fireflies. It opens right away; the transcript appears there once processing finishes.
+  """
+  url: String!
 }
 
 type Contact {
@@ -366,12 +409,35 @@ type CreateLiveSoundbiteResult {
   success: Boolean!
 }
 
+input CreateSchedulerBookingInput {
+  booking_link_id: ID!
+
+  """ISO 8601 date-time with Z or a numeric UTC offset."""
+  start: String!
+  guest_email: String!
+  guest_name: String
+  guest_time_zone: String
+  guest_note: String
+  additional_guests: [String!]
+  answers: [SchedulerBookingAnswerInput!]
+  idempotency_key: String!
+}
+
+input CreateTranscriptImportInput {
+  title: String!
+  start_time: String!
+  transcript: String
+  complete: Boolean
+}
+
 input CreateUploadUrlInput {
   title: String
   content_type: String!
   file_size: Int!
   custom_language: String
+  meeting_date: String
   attendees: [AttendeeInput!]
+  upload_method: UploadMethod
 }
 
 """
@@ -425,7 +491,7 @@ type MeetingAnalytics {
 
 type MeetingAttendance {
   name: String!
-  join_time: String!
+  join_time: String
   leave_time: String
 }
 
@@ -477,7 +543,7 @@ type Mutation {
   setUserRole(user_id: String!, role: Role!): User!
   addUserToUserGroup(group_id: String!, user_email: String!): UserGroup!
   removeUserFromUserGroup(group_id: String!, user_email: String!): UserGroup!
-  createBite(transcript_Id: ID!, name: String, start_time: Float!, end_time: Float!, media_type: String, privacies: [BitePrivacy!], summary: String): Bite!
+  createBite(transcript_id: ID, name: String, start_time: Float!, end_time: Float!, media_type: String, privacies: [BitePrivacy!], summary: String): Bite!
 
   """Continue an existing AskFred conversation thread"""
   continueAskFredThread(input: ContinueAskFredThreadInput!): AskFredResponse!
@@ -500,6 +566,10 @@ type Mutation {
   createLiveSoundbite(input: CreateLiveSoundbiteInput!): CreateLiveSoundbiteResult!
   createUploadUrl(input: CreateUploadUrlInput!): UploadUrlResponse!
   confirmUpload(input: ConfirmUploadInput!): ConfirmUploadResponse!
+  createTranscriptImport(input: CreateTranscriptImportInput!): TranscriptImport!
+  addTranscriptImportPart(input: AddTranscriptImportPartInput!): TranscriptImport!
+  scheduler_create_booking(input: CreateSchedulerBookingInput!): SchedulerBookingConfirmation!
+  scheduler_cancel_booking(id: ID!, reason: String): SchedulerCancelBookingResult!
 }
 
 type Query {
@@ -525,12 +595,39 @@ type Query {
 
   """Get live action items for a meeting"""
   live_action_items(meeting_id: ID!): [LiveActionItem!]!
+  transcript_import(meeting_id: String!): TranscriptImport!
   rule_executions_by_meeting(limit: Int = 10, cursor: String, logs_per_meeting: Int = 5, filters: RuleExecutionFiltersInput): RuleExecutionsByMeetingResponse!
 
   """
   List audit events for the authenticated user's team. Enterprise plan and admin role required.
   """
   auditEvents(limit: Int = 20, cursor: String, filters: AuditEventFiltersInput!): AuditEventsResponse!
+  scheduler_profile: SchedulerProfile!
+  scheduler_booking_links(cursor: String, limit: Int, enabled: Boolean): SchedulerBookingLinkPage!
+  scheduler_booking_link(id: ID!): SchedulerBookingLink
+  scheduler_available_slots(
+    cursor: String
+    limit: Int
+
+    """ISO 8601 date-time with Z or a numeric UTC offset."""
+    start: String!
+
+    """ISO 8601 date-time with Z or a numeric UTC offset."""
+    end: String!
+    booking_link_id: ID!
+  ): SchedulerSlotPage!
+  scheduler_bookings(cursor: String, limit: Int, range_start: String, range_end: String, scope: SchedulerBookingsScope, status: SchedulerBookingStatus, booking_link_id: ID, guest_email: String): SchedulerBookingPage!
+  scheduler_booking(id: ID!): SchedulerBooking
+  scheduler_busy_times(
+    cursor: String
+    limit: Int
+
+    """ISO 8601 date-time with Z or a numeric UTC offset."""
+    start: String!
+
+    """ISO 8601 date-time with Z or a numeric UTC offset."""
+    end: String!
+  ): SchedulerBusyTimePage!
 }
 
 input RevokeSharedMeetingAccessInput {
@@ -614,6 +711,254 @@ type RuleExecutionsByMeetingResponse {
 
 type RuleExecutionShare {
   group_ids: String
+}
+
+type SchedulerBooking {
+  id: ID!
+  booking_link_id: ID!
+  status: SchedulerBookingStatus!
+  start: String!
+  end: String!
+  no_show: Boolean!
+  hosts: [SchedulerBookingHost!]!
+  co_hosts: [SchedulerBookingHost!]!
+  co_host_emails: [String!]!
+  guests: [SchedulerBookingGuest!]!
+  guest_note: String
+  guest_time_zone: String
+  answers: [SchedulerBookingAnswer!]!
+  location: SchedulerLocation!
+  conference_link: String
+  meeting_id: String
+  utm_source: String
+  utm_medium: String
+  utm_campaign: String
+  utm_content: String
+  utm_term: String
+  assignment: SchedulerBookingAssignment
+  created_at: String!
+  updated_at: String!
+}
+
+type SchedulerBookingAnswer {
+  question_id: String!
+  label: String!
+  type: String!
+  values: [String!]!
+  other_text: String
+}
+
+input SchedulerBookingAnswerInput {
+  question_id: String!
+  values: [String!]!
+  other_text: String
+}
+
+type SchedulerBookingAssignment {
+  reason: String!
+  pool_size: Int!
+  host_bookings_in_window: Int!
+}
+
+type SchedulerBookingConfirmation {
+  booking_id: ID!
+  start: String!
+  end: String!
+  host_name: String!
+  event_name: String!
+  location_type: String!
+  location_value: String
+}
+
+type SchedulerBookingForm {
+  allow_additional_guests: Boolean!
+  questions: [SchedulerBookingQuestion!]!
+}
+
+type SchedulerBookingGuest {
+  name: String
+  email: String!
+}
+
+type SchedulerBookingHost {
+  user_id: String!
+}
+
+type SchedulerBookingLink {
+  id: ID!
+  name: String!
+  slug: String!
+  booking_url: String
+  duration_minutes: Int!
+  description: String
+  meeting_title: String
+  enabled: Boolean!
+  is_default: Boolean!
+  is_round_robin: Boolean!
+  availability: String!
+  location: SchedulerLocation!
+  preferences: SchedulerPreferences
+  notifications: SchedulerBookingLinkNotifications
+  booking_form: SchedulerBookingForm!
+  created_at: String!
+  updated_at: String!
+}
+
+type SchedulerBookingLinkNotifications {
+  notify_host_on_booking: Boolean
+  email_guest_on_booking: Boolean
+}
+
+type SchedulerBookingLinkPage {
+  booking_links: [SchedulerBookingLink!]!
+  next_cursor: String
+}
+
+type SchedulerBookingPage {
+  bookings: [SchedulerBooking!]!
+  next_cursor: String
+}
+
+type SchedulerBookingQuestion {
+  id: ID!
+  label: String!
+  type: String!
+  required: Boolean!
+  enabled: Boolean!
+  options: [String!]!
+  allow_other: Boolean!
+}
+
+enum SchedulerBookingsScope {
+  OWN
+  TEAM
+}
+
+enum SchedulerBookingStatus {
+  CONFIRMED
+  CANCELLED
+}
+
+type SchedulerBusyTime {
+  start: String!
+  end: String!
+  busy: Boolean!
+}
+
+type SchedulerBusyTimePage {
+  busy_times: [SchedulerBusyTime!]!
+
+  """
+  True when the range held more calendar events than one read covers, so some busy times are missing. Narrow the range.
+  """
+  truncated: Boolean!
+  next_cursor: String
+}
+
+type SchedulerCancelBookingResult {
+  id: ID!
+}
+
+type SchedulerDayOverride {
+  day: String!
+  start: String!
+  end: String!
+}
+
+type SchedulerGuestAgent {
+  call_enabled: Boolean!
+  chat_enabled: Boolean!
+  autopilot_agent_id: String
+}
+
+type SchedulerHours {
+  start: String!
+  end: String!
+}
+
+type SchedulerLocation {
+  type: String!
+  value: String
+  phone_country: String
+}
+
+type SchedulerNotifications {
+  notify_host_on_booking: Boolean!
+  email_guest_on_booking: Boolean!
+  remind_guests_day_before: Boolean!
+  share_notes_with_guests: Boolean!
+  allow_guest_reschedule: Boolean!
+}
+
+type SchedulerPreferences {
+  available_days: [String!]!
+  available_hours: SchedulerHours!
+  day_overrides: [SchedulerDayOverride!]!
+  buffer_minutes: Int!
+  minimum_notice_minutes: Int
+  booking_window_days: Int
+  max_meetings_per_day: Int
+  rules: [SchedulerRule!]!
+}
+
+type SchedulerProfile {
+  id: ID!
+  user_id: String!
+  status: String!
+  full_name: String!
+  time_zone: String!
+  about_you: String
+  about_me: String
+  booking_handle: String
+  booking_url: String
+  default_duration_minutes: Int!
+  location: SchedulerLocation!
+  preferences: SchedulerPreferences!
+  notifications: SchedulerNotifications!
+  guest_agent: SchedulerGuestAgent
+  time_off: [SchedulerTimeOff!]!
+  setup_completed_at: String
+  created_at: String!
+  updated_at: String!
+}
+
+type SchedulerRule {
+  id: ID!
+  kind: String!
+  label: String!
+  enabled: Boolean!
+  start: String
+  end: String
+  days: [String!]
+  closed_days: [String!]
+  month_day: String
+  date: String
+  text: String
+}
+
+type SchedulerSlot {
+  start: String!
+  end: String!
+}
+
+type SchedulerSlotPage {
+  booking_link_name: String!
+  duration_minutes: Int!
+  host_time_zone: String!
+  slots: [SchedulerSlot!]!
+  next_cursor: String
+}
+
+type SchedulerTimeOff {
+  id: ID!
+  label: String!
+  start_date: String!
+  end_date: String!
+  start_time: String
+  end_time: String
+
+  """Booking links the time off applies to. Empty means every link."""
+  booking_link_ids: [ID!]!
 }
 
 type Sentence {
@@ -775,6 +1120,35 @@ type Transcript {
   shared_with: [SharedWith!]
 }
 
+type TranscriptImport {
+  meeting_id: String!
+  url: String!
+  status: TranscriptImportStatus!
+  parts: [TranscriptImportPart!]!
+  characters: Int!
+  message: String!
+}
+
+type TranscriptImportPart {
+  part_number: Int!
+  characters: Int!
+
+  """Non-empty lines"""
+  lines: Int!
+  first_line: String!
+  last_line: String!
+}
+
+"""
+"receiving" while parts are accepted, "submitting" while the transcript is
+handed to processing, "submitted" once processing started
+"""
+enum TranscriptImportStatus {
+  receiving
+  submitting
+  submitted
+}
+
 input UpdateMeetingChannelInput {
   transcript_ids: [String!]!
   channel_id: ID!
@@ -805,8 +1179,44 @@ input UpdateMeetingTitleInput {
   id: String!
 }
 
+type UploadFormField {
+  name: String!
+  value: String!
+}
+
+"""
+How the file is uploaded to upload_url. PUT (the default): the file as the
+request body, with a Content-Type header equal to the requested content_type;
+storage does not limit its size. POST (recommended): a multipart form with every
+upload_fields entry, then the file last as the field named file; storage refuses
+a file over the size limit for its type.
+"""
+enum UploadMethod {
+  PUT
+  POST
+}
+
 type UploadUrlResponse {
+  """
+  URL to upload the file to, with the upload_method. PUT: send the file as the
+  request body, with a Content-Type header equal to the requested content_type.
+  POST: send a multipart form with every upload_fields entry as a form field,
+  then the file last, as the field named file.
+  """
   upload_url: String!
+
+  """
+  HTTP method of the upload: the upload_method requested, PUT when none was.
+  PUT: the file as the request body, with a Content-Type header equal to the
+  requested content_type. POST: every upload_fields entry as a form field, then
+  the file last as the field named file.
+  """
+  upload_method: UploadMethod!
+
+  """
+  Form fields of a POST upload. Send each one unchanged, in any order, before the file. Empty for PUT.
+  """
+  upload_fields: [UploadFormField!]!
   meeting_id: String!
   expires_at: String!
 }

@@ -406,6 +406,10 @@ foac <provider> <resource> <verb> [flags]
   place it in one step. `issue create --parent PARENT --after ENG-3` creates
   it in place. To set a whole order, place each issue `--after` the
   previous one.
+- **Linear sub-documents**: `document create --parent DOC_UUID` creates a
+  page under another document, in that document's project or initiative;
+  `document update ID --parent DOC_UUID` moves one under another. Documents
+  show their `parentDocument`.
 - **Linear files**: `attachment create --issue ENG-123 --file PATH` uploads a
   local file and attaches it to the issue (`--title` defaults to the file
   name). `comment create --file PATH` (repeatable; `--body` becomes optional)
@@ -560,7 +564,7 @@ foac <provider> <resource> <verb> [flags]
   `branch delete` refuses the default branch and branches with children.
 <!-- /foac-provider:neon -->
 <!-- foac-provider:notion -->
-- **Notion content**: page bodies are Notion's enhanced Markdown.
+- **Notion content**: page bodies are Notion-flavored Markdown.
   `page get ID --markdown` returns `{"object": "page_markdown", "markdown":
   ...}`; without it, `page get` returns the page object (properties only).
   `page create` and `page update` take `--body`/`--body-file`; on update the
@@ -574,7 +578,12 @@ foac <provider> <resource> <verb> [flags]
   sources; rows live in data sources. `database get ID` lists
   `data_sources[].id`; `data-source query ID` reads rows, with Notion's raw
   `--filter` object and `--sorts` array as JSON. `data-source get ID` shows
-  the property schema. Create a row with
+  the property schema. Rows from `data-source query`, `search`, and
+  `page list` carry only their title property unless a repeatable
+  `--property NAME` names the ones to include; a row then carries only the
+  named ones, so name the title too. `page get ID` returns every property.
+  In a status filter, `equals` matches an option name and `group_equals` a
+  status group. Create a row with
   `page create --data-source ID --title ... --properties JSON`, keys being
   property names or IDs.
 - **Notion properties**: `--title` sets the title property whatever the
@@ -830,6 +839,7 @@ foac linear comment create --issue ENG-123 --body "Done, see PR #42"
 foac linear comment create --issue ENG-123 --body "Repro:" --file ./shot.png
 foac linear attachment create --issue ENG-123 --file ./trace.log
 foac linear file download "https://uploads.linear.app/..." --output ./shot.png
+foac linear document create --title "Rollout" --parent <DOC_UUID>   # sub-document
 # ENG-1 blocks ENG-2 (ENG-2 depends on ENG-1); `issue get` lists them under
 # relations (outgoing) and inverseRelations (incoming, e.g. blocked by)
 foac linear relation create --issue ENG-1 --type blocks --related ENG-2
@@ -916,7 +926,7 @@ foac notion search "launch spec"
 foac notion page get 1a2b3c4d5e6f47a8b9c0d1e2f3a4b5c6 --markdown
 foac notion page create --parent 1a2b3c4d5e6f47a8b9c0d1e2f3a4b5c6 --title "Runbook" --body-file /tmp/runbook.md
 foac notion database get 2b3c4d5e6f7a48b9c0d1e2f3a4b5c6d7
-foac notion data-source query 3c4d5e6f7a8b49c0d1e2f3a4b5c6d7e8 --filter '{"property": "Status", "status": {"equals": "In progress"}}'
+foac notion data-source query 3c4d5e6f7a8b49c0d1e2f3a4b5c6d7e8 --filter '{"property": "Status", "status": {"group_equals": "In progress"}}' --property Name --property Status
 foac notion comment create --page 1a2b3c4d5e6f47a8b9c0d1e2f3a4b5c6 --body "Updated, see PR #42"
 ```
 

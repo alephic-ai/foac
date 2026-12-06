@@ -470,12 +470,12 @@ fn page_info(link: Option<&str>) -> Value {
 /// `<url>; rel="next"; results="true"; cursor="0:100:0"`; the cursor is only
 /// usable when `results` is true.
 fn link_cursor(link: Option<&str>, relation: &str) -> Option<String> {
-    let mut links = parse_link_header::parse_with_rel(link?).ok()?;
-    let params = links.remove(relation)?.params;
-    if params.get("results")? != "true" {
+    let links = parse_link_header::parse_with_rel(link?).ok()?;
+    let link = links.get(relation)?;
+    if link.param("results")? != "true" {
         return None;
     }
-    params.get("cursor").cloned()
+    link.param("cursor").map(str::to_owned)
 }
 
 #[cfg(test)]

@@ -1,13 +1,13 @@
 # Notion
 
 `foac notion` talks to [Notion's API](https://developers.notion.com/reference/intro),
-pinned to API version `2026-03-11`. It uses `NOTION_API_KEY` or a credential
+pinned to API version `2026-12-01`. It uses `NOTION_API_KEY` or a credential
 saved by `foac auth notion login`: an internal integration secret or a
 personal access token. An integration sees only the pages and databases shared
 with it (page menu > Connections), so a 404 `object_not_found` usually means
 the page is not shared.
 
-Page content goes in and comes out as Notion's enhanced Markdown, through
+Page content goes in and comes out as Notion-flavored Markdown, through
 Notion's own Markdown endpoints: `page get --markdown` reads it, and
 `page create` and `page update` take `--body`/`--body-file`. An update body
 replaces the whole page content. On create, a leading `# Heading` becomes the
@@ -20,6 +20,13 @@ sources: `database get` lists `data_sources[].id`, which feeds
 `data-source query` (raw `--filter` and `--sorts` JSON). A new row is
 `page create --data-source ID`.
 
+Page rows from `data-source query`, `search`, and `page list` carry only
+their title property: name each property to include with a repeatable
+`--property` (Notion's `filter_properties`), the title included, since a row
+then carries only what is named. `data-source get` shows the property names.
+`page get` always returns every property. In a status `--filter`, `equals`
+matches an option name and `group_equals` a status group.
+
 ```sh
 export NOTION_API_KEY=ntn_...
 foac notion search "launch spec"
@@ -27,7 +34,7 @@ foac notion page get 1a2b3c4d5e6f47a8b9c0d1e2f3a4b5c6 --markdown
 foac notion page create --parent 1a2b3c4d5e6f47a8b9c0d1e2f3a4b5c6 --title "Runbook" --body-file runbook.md
 foac notion page update 1a2b3c4d5e6f47a8b9c0d1e2f3a4b5c6 --properties '{"Status": {"status": {"name": "Done"}}}'
 foac notion database get 2b3c4d5e6f7a48b9c0d1e2f3a4b5c6d7
-foac notion data-source query 3c4d5e6f7a8b49c0d1e2f3a4b5c6d7e8 --filter '{"property": "Done", "checkbox": {"equals": false}}'
+foac notion data-source query 3c4d5e6f7a8b49c0d1e2f3a4b5c6d7e8 --filter '{"property": "Done", "checkbox": {"equals": false}}' --property title --property Owner
 foac notion block append 1a2b3c4d5e6f47a8b9c0d1e2f3a4b5c6 --children '[{"paragraph": {"rich_text": [{"text": {"content": "Hi"}}]}}]'
 foac notion comment create --page 1a2b3c4d5e6f47a8b9c0d1e2f3a4b5c6 --body "Updated, see PR #42"
 foac notion --help

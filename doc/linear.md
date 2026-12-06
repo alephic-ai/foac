@@ -24,7 +24,9 @@ summary instead of the bytes.
 
 Entities exposed by the CLI and how they relate. A status update and a
 document each belong to a project or an initiative, never both; the CLI
-enforces the exclusivity. The project↔initiative edge is not exposed.
+enforces the exclusivity. A sub-document (`document create --parent`) lives
+in its parent document's project or initiative. The project↔initiative edge
+is not exposed.
 
 ```mermaid
 erDiagram
@@ -58,6 +60,7 @@ erDiagram
     INITIATIVE }o--o| USER : "owned by"
     PROJECT ||--o{ DOCUMENT : holds
     INITIATIVE ||--o{ DOCUMENT : holds
+    DOCUMENT |o--o{ DOCUMENT : "parent of"
     DOCUMENT }o--|| USER : "created by"
     classDef scope fill:#bbdefb,stroke:#1565c0,color:#000
     classDef work fill:#c8e6c9,stroke:#2e7d32,color:#000

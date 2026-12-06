@@ -1,6 +1,6 @@
 //! Notion provider. REST passthrough against api.notion.com/v1 with a bearer
 //! integration token and a pinned `Notion-Version`. Page content goes in and
-//! out as Notion's enhanced Markdown; blocks stay Notion-native JSON.
+//! out as Notion-flavored Markdown; blocks stay Notion-native JSON.
 
 use std::path::PathBuf;
 
@@ -14,8 +14,10 @@ use crate::rest::{self, Api, Auth, BodyInput, insert_opt, read_json};
 
 const BASE_URL: &str = "https://api.notion.com";
 /// 2025-09-03 split databases into data sources; 2026-03-11 replaced
-/// `archived` with `in_trash` and `after` with `position`.
-const VERSION: &str = "2026-03-11";
+/// `archived` with `in_trash` and `after` with `position`; 2026-12-01 trims
+/// search and query rows to their title unless `filter_properties` names
+/// more, and reads and writes Markdown as Notion-flavored (`v2`) only.
+const VERSION: &str = "2026-12-01";
 
 #[derive(Args)]
 pub struct Cmd {
@@ -46,6 +48,8 @@ enum Resource {
         /// Title text to match; omit to list everything shared
         query: Option<String>,
         #[command(flatten)]
+        properties: RowProperties,
+        #[command(flatten)]
         cursor: Cursor,
     },
     /// Users
@@ -61,6 +65,25 @@ struct Cursor {
     /// Opaque cursor from pageInfo.endCursor
     #[arg(long)]
     after: Option<String>,
+}
+
+/// Notion's `filter_properties`, sent in the query string: page rows from
+/// search and data source queries carry only their title unless it names
+/// the properties to include.
+#[derive(Args)]
+struct RowProperties {
+    /// Page property to include in each row, by name or ID (repeatable); rows carry only the title without it, so name the title too
+    #[arg(long = "property", value_name = "NAME")]
+    names: Vec<String>,
+}
+
+impl RowProperties {
+    fn query(self) -> Vec<(&'static str, String)> {
+        self.names
+            .into_iter()
+            .map(|name| ("filter_properties", name))
+            .collect()
+    }
 }
 
 /// A raw JSON flag given inline or as `--<name>-file`.
@@ -82,6 +105,8 @@ enum PageCmd {
         /// Title text to match
         #[arg(long)]
         query: Option<String>,
+        #[command(flatten)]
+        properties: RowProperties,
         #[command(flatten)]
         cursor: Cursor,
     },
@@ -175,7 +200,7 @@ enum DataSourceCmd {
         from: FromFlag,
     },
     /// Query a data source's rows
-    #[command(after_long_help = outdoc::rest_list("raw Notion page objects (rows)", &["id"], &outdoc::END_CURSOR))]
+    #[command(after_long_help = outdoc::rest_list("raw Notion page objects (rows), properties trimmed to the title or the --property names", &["id"], &outdoc::END_CURSOR))]
     Query {
         /// Data source ID
         id: String,
@@ -185,6 +210,8 @@ enum DataSourceCmd {
         /// Notion sorts array as JSON
         #[arg(long)]
         sorts: Option<String>,
+        #[command(flatten)]
+        properties: RowProperties,
         #[command(flatten)]
         cursor: Cursor,
     },
@@ -309,9 +336,13 @@ fn dispatch(api: &Api, cmd: Resource) -> Result<(), Box<dyn std::error::Error>> 
         Resource::DataSource(cmd) => run_data_source(api, cmd),
         Resource::Block(cmd) => run_block(api, cmd),
         Resource::Comment(cmd) => run_comment(api, cmd),
-        Resource::Search { query, cursor } => search(api, query, None, cursor),
+        Resource::Search {
+            query,
+            properties,
+            cursor,
+        } => search(api, query, None, properties.query(), cursor),
         Resource::User(UserCmd::List { cursor }) => {
-            print_list(api, Method::GET, path!["users"], cursor, None)
+            print_list(api, Method::GET, path!["users"], Vec::new(), cursor, None)
         }
         Resource::User(UserCmd::Get { id, from }) => pipe::run_get(id, from, api.format, |id| {
             api.get_body(path!["users", id], Vec::new())
@@ -337,7 +368,11 @@ pub(crate) fn auth_identity(token: &str) -> Result<Value, crate::auth::Validatio
 
 fn run_page(api: &Api, cmd: PageCmd) -> Result<(), Box<dyn std::error::Error>> {
     match cmd {
-        PageCmd::List { query, cursor } => search(api, query, Some("page"), cursor),
+        PageCmd::List {
+            query,
+            properties,
+            cursor,
+        } => search(api, query, Some("page"), properties.query(), cursor),
         PageCmd::Get { id, markdown, from } => pipe::run_get(id, from, api.format, |id| {
             let segments = if markdown {
                 path!["pages", id, "markdown"]
@@ -439,7 +474,11 @@ fn page_properties(
 
 fn run_data_source(api: &Api, cmd: DataSourceCmd) -> Result<(), Box<dyn std::error::Error>> {
     match cmd {
-        DataSourceCmd::List { query, cursor } => search(api, query, Some("data_source"), cursor),
+        // Data sources come back with their full property schema; the
+        // trimming `filter_properties` controls only applies to pages.
+        DataSourceCmd::List { query, cursor } => {
+            search(api, query, Some("data_source"), Vec::new(), cursor)
+        }
         DataSourceCmd::Get { id, from } => pipe::run_get(id, from, api.format, |id| {
             api.get_body(path!["data_sources", id], Vec::new())
         }),
@@ -447,6 +486,7 @@ fn run_data_source(api: &Api, cmd: DataSourceCmd) -> Result<(), Box<dyn std::err
             id,
             filter,
             sorts,
+            properties,
             cursor,
         } => {
             let mut payload = Map::new();
@@ -460,6 +500,7 @@ fn run_data_source(api: &Api, cmd: DataSourceCmd) -> Result<(), Box<dyn std::err
                 api,
                 Method::POST,
                 path!["data_sources", id, "query"],
+                properties.query(),
                 cursor,
                 Some(payload),
             )
@@ -473,6 +514,7 @@ fn run_block(api: &Api, cmd: BlockCmd) -> Result<(), Box<dyn std::error::Error>>
             api,
             Method::GET,
             path!["blocks", id, "children"],
+            Vec::new(),
             cursor,
             None,
         ),
@@ -531,6 +573,7 @@ fn search(
     api: &Api,
     query: Option<String>,
     object: Option<&str>,
+    properties: Vec<(&'static str, String)>,
     cursor: Cursor,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut payload = Map::new();
@@ -540,7 +583,14 @@ fn search(
         "filter",
         object.map(|value| json!({ "property": "object", "value": value })),
     );
-    print_list(api, Method::POST, path!["search"], cursor, Some(payload))
+    print_list(
+        api,
+        Method::POST,
+        path!["search"],
+        properties,
+        cursor,
+        Some(payload),
+    )
 }
 
 fn api(token: String, format: crate::output::Format) -> Result<Api, Box<dyn std::error::Error>> {
@@ -561,11 +611,12 @@ fn cursor_query(cursor: Cursor) -> Vec<(&'static str, String)> {
 }
 
 /// GET lists page through the query string, POST lists (search, query)
-/// through the JSON body.
+/// through the JSON body; `query` always goes in the query string.
 fn print_list(
     api: &Api,
     method: Method,
     segments: Vec<String>,
+    mut query: Vec<(&'static str, String)>,
     cursor: Cursor,
     body: Option<Map<String, Value>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -573,9 +624,12 @@ fn print_list(
         Some(mut body) => {
             body.insert("page_size".into(), cursor.limit.into());
             insert_opt(&mut body, "start_cursor", cursor.after);
-            api.send(method, &segments, &[], Some(body.into()))?
+            api.send(method, &segments, &query, Some(body.into()))?
         }
-        None => api.send(method, &segments, &cursor_query(cursor), None)?,
+        None => {
+            query.extend(cursor_query(cursor));
+            api.send(method, &segments, &query, None)?
+        }
     };
     print_wrapped(api, response.body)
 }
@@ -653,6 +707,12 @@ mod tests {
         assert!(request.contains(&format!("notion-version: {VERSION}")));
     }
 
+    fn properties(names: &[&str]) -> RowProperties {
+        RowProperties {
+            names: names.iter().map(|&name| name.to_owned()).collect(),
+        }
+    }
+
     #[test]
     fn page_list_searches_pages_with_the_cursor_in_the_body() {
         let (api, request_rx, server) = test_api("{\"results\":[],\"has_more\":false}");
@@ -660,6 +720,7 @@ mod tests {
             &api,
             Resource::Page(PageCmd::List {
                 query: Some("spec".into()),
+                properties: properties(&[]),
                 cursor: cursor(Some("abc")),
             }),
         )
@@ -829,6 +890,7 @@ mod tests {
                 id: "ds-1".into(),
                 filter: Some(r#"{"property": "Done", "checkbox": {"equals": false}}"#.into()),
                 sorts: None,
+                properties: properties(&[]),
                 cursor: cursor(None),
             }),
         )
@@ -843,6 +905,50 @@ mod tests {
                 "filter": {"property": "Done", "checkbox": {"equals": false}},
                 "page_size": 10,
             })
+        );
+    }
+
+    #[test]
+    fn row_properties_go_in_the_query_string_and_the_cursor_in_the_body() {
+        let (api, request_rx, server) = test_api("{\"results\":[],\"has_more\":false}");
+        dispatch(
+            &api,
+            Resource::DataSource(DataSourceCmd::Query {
+                id: "ds-1".into(),
+                filter: None,
+                sorts: None,
+                properties: properties(&["title", "Due date"]),
+                cursor: cursor(Some("abc")),
+            }),
+        )
+        .unwrap();
+        server.join().unwrap();
+
+        let request = request_rx.recv().unwrap();
+        assert!(request.starts_with(
+            "POST /v1/data_sources/ds-1/query?filter_properties=title&filter_properties=Due+date "
+        ));
+        assert_eq!(
+            request_body(&request),
+            json!({"page_size": 10, "start_cursor": "abc"})
+        );
+
+        let (api, request_rx, server) = test_api("{\"results\":[],\"has_more\":false}");
+        dispatch(
+            &api,
+            Resource::Search {
+                query: None,
+                properties: properties(&["title"]),
+                cursor: cursor(None),
+            },
+        )
+        .unwrap();
+        server.join().unwrap();
+        assert!(
+            request_rx
+                .recv()
+                .unwrap()
+                .starts_with("POST /v1/search?filter_properties=title ")
         );
     }
 

@@ -10,10 +10,9 @@ meant to grow. Read it first; this file keeps the mechanics it doesn't cover.
   inline in each module's `#[cfg(test)]` block.
 - Linear queries live in `assets/graphql/linear/queries.graphql`, and
   `graphql_client` generates their Rust types at compile time against the
-  vendored `assets/graphql/linear/schema.graphql` (51k lines; grep it, don't
-  read it whole).
-  It can be refreshed from
-  <https://raw.githubusercontent.com/linear/linear/master/packages/sdk/src/schema.graphql>.
+  vendored `assets/graphql/linear/schema.graphql` (46k lines; grep it, don't
+  read it whole): Linear's published SDK schema plus one patch, see
+  [Refreshing the Linear schema](#refreshing-the-linear-schema).
 - Table-mode details of the shared printer (`src/output.rs`; the reader's
   view is in [output.md](output.md)): the table is sized to the terminal
   width; list columns and `get` rows sort by `Tier` (lead ID, handle, core,
@@ -120,11 +119,16 @@ meant to grow. Read it first; this file keeps the mechanics it doesn't cover.
   (`audio_url`, `video_url`, `analytics`) are never selected: one gated field
   fails the whole query on a Free plan.
 - Notion uses bearer-authenticated REST against `https://api.notion.com/v1`
-  with `Notion-Version: 2026-03-11` sent as an `Api::headers` entry. That
+  with `Notion-Version: 2026-12-01` sent as an `Api::headers` entry. That
   version splits databases into data sources (rows are queried through
-  `/v1/data_sources/{id}/query`; search filters on `page` or `data_source`)
-  and only accepts `in_trash`. Page bodies use Notion's own Markdown
-  endpoints (`markdown` on create, `GET`/`PATCH /v1/pages/{id}/markdown`),
+  `/v1/data_sources/{id}/query`; search filters on `page` or `data_source`),
+  only accepts `in_trash`, and only takes Notion-flavored (`v2`) Markdown,
+  so foac never sends `markdown_version`. Search and data source query
+  return page rows with only their title property unless the request names
+  more in `filter_properties`, which goes in the query string (repeated,
+  one key per name) even on those POSTs: `--property`. Page bodies use
+  Notion's own Markdown endpoints (`markdown` on create,
+  `GET`/`PATCH /v1/pages/{id}/markdown`),
   so foac has no block converter; `page update` with both properties and a
   body sends two requests and prints the Markdown response. Lists are
   `{results, has_more, next_cursor}`, paged with `page_size`/`start_cursor`
@@ -184,3 +188,17 @@ meant to grow. Read it first; this file keeps the mechanics it doesn't cover.
   failures are isolated per store; writes use the shared atomic replacement
   path, with credentials mode `0600` before secret bytes are written on
   Unix.
+
+## Refreshing the Linear schema
+
+`assets/graphql/linear/schema.graphql` is Linear's published SDK schema with
+one field added. Linear stopped publishing its `[Internal]` API surface in
+late 2026, yet the API still accepts `DocumentCreateInput.initiativeId`,
+which `document create --initiative` needs; a test fails without it. Refresh
+with the patch applied:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/linear/linear/master/packages/sdk/src/schema.graphql |
+  perl -pe '$_ .= qq(  """\n  foac: [Internal] and dropped from the published schema in 2026-12, but the API still takes it (document create --initiative).\n  """\n  initiativeId: String\n) if /^input DocumentCreateInput \{$/' \
+  > assets/graphql/linear/schema.graphql
+```

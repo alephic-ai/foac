@@ -76,7 +76,7 @@ src/
 ├── update.rs    # Self-update from GitHub Releases + once-a-day version check
 └── lib.rs       # Library target so tests/ and doc tests can link; main.rs is the only consumer
 assets/
-├── graphql/linear/ # Vendored schema (51k lines; grep it) + queries.graphql (compile-time checked)
+├── graphql/linear/ # Vendored schema (46k lines; grep it) + queries.graphql (compile-time checked)
 ├── graphql/fireflies/ # Vendored introspected schema + queries.graphql (compile-time checked)
 └── SKILL.md     # Agent skill, compiled into the binary; must track every CLI surface change
 ```

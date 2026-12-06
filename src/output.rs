@@ -1244,6 +1244,20 @@ mod tests {
     }
 
     #[test]
+    fn a_nameless_notion_person_reads_as_their_email() {
+        // Since Notion-Version 2026-12-01 a person without a name has
+        // `"name": null` instead of their email or "Anonymous".
+        let person = json!({
+            "object": "user",
+            "id": "9a8954d8-33cf-43fc-b11c-000000000000",
+            "name": null,
+            "type": "person",
+            "person": {"email": "ada@example.com"},
+        });
+        assert_eq!(summary(&person).as_deref(), Some("ada@example.com"));
+    }
+
+    #[test]
     fn object_reads_notion_properties() {
         let rendered = render(&notion_page(), Format::Table, 100);
         let fields: Vec<&str> = rendered
