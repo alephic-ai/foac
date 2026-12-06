@@ -84,6 +84,7 @@ and an Axiom instance its organization ID too (`foac auth axiom login
 A provider command picks its instance in this order:
 
 1. the global `-i`/`--instance` flag
+
 2. the nearest `.foac.toml` `[defaults]` table, then the global
    `config.toml` one:
 

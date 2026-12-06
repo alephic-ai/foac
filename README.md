@@ -111,24 +111,29 @@ graph LR
   validates and stores your token. Every harness and script on the machine
   reuses the same auth and the same provider settings, so a new harness needs
   no configuration at all. See [doc/auth.md](doc/auth.md).
+
 - **Discovery is instant and offline.** foac is a local cache of your
   providers' APIs. Every command tree is compiled into the binary, so an
   agent learns an API through `--help` without a network round-trip or a doc
   lookup, and without spending tokens on either.
+
 - **A grammar agents can guess.** An MCP server pushes its whole tool catalog
   into the context before the first call. foac has one consistent hierarchy,
   `foac <provider> <resource> <verb>`, and every provider follows it, so an
   agent discovers commands progressively and only reads what the task needs.
   Knowing `foac linear user list` exists is knowing `foac slack user list`
   exists.
+
 - **Several tenants of one provider, side by side.** Log in to two Slack
   workspaces or Atlassian sites as named instances and address either one
   from any folder; see [doc/auth.md](doc/auth.md).
+
 - **The CLI shrinks and grows with what you enable.** Disabled or
   unauthenticated providers disappear from `--help` and from the installed
   agent skills, so they never take up context. Toggle providers globally or
   per project without touching auth: each project can run with a different
   set of providers, and re-enabling one never asks you to log in again.
+
 - **Composable.** Compact JSON on stdout, errors as JSON on stderr with exit
   code 1, so foac commands chain like any Unix tool. Better: pipe one provider's
   `list` straight into another's `get` and foac does the join itself — `--from`
@@ -152,10 +157,12 @@ graph LR
   API returns, so the upstream API docs describe foac's output too. Every
   list command paginates the same way, with the same flags, across all
   providers.
+
 - **Self-installing agent skills.** `foac skill install` writes one skill per
   active provider for Claude Code and every agent reading
   `~/.agents/skills/`, and removes the skills of inactive providers. See
   [doc/agent-skills.md](doc/agent-skills.md).
+
 - **Self-updating.** `foac update` pulls the latest release for your platform,
   and installed skills refresh themselves after any upgrade.
 
